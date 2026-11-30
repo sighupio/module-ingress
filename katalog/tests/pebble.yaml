@@ -1,0 +1,115 @@
+# Copyright (c) 2017-present SIGHUP s.r.l All rights reserved.
+# Use of this source code is governed by a BSD-style
+# license that can be found in the LICENSE file.
+
+# Pebble, the Let's Encrypt test ACME server, for the HTTP-01 tests.
+# cert-manager issues a self-signed Pebble serving certificate.
+# The ClusterIssuers of the tests trust this certificate with caBundle.
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pebble
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: selfsigned
+  namespace: pebble
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: pebble-tls
+  namespace: pebble
+spec:
+  secretName: pebble-tls
+  dnsNames:
+    - pebble.pebble.svc
+  issuerRef:
+    name: selfsigned
+    kind: Issuer
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pebble
+  namespace: pebble
+data:
+  # httpPort is the port that Pebble connects to for the HTTP-01 validation.
+  pebble.json: |
+    {"pebble": {"listenAddress": "0.0.0.0:14000", "managementListenAddress": "0.0.0.0:15000",
+      "certificate": "/tls/tls.crt", "privateKey": "/tls/tls.key", "httpPort": 80}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pebble
+  namespace: pebble
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pebble
+  template:
+    metadata:
+      labels:
+        app: pebble
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pebble
+          image: ghcr.io/letsencrypt/pebble:2.10.3
+          args: ["-config", "/config/pebble.json"]
+          env:
+            - name: PEBBLE_WFE_NONCEREJECT
+              value: "0"
+            - name: PEBBLE_VA_NOSLEEP
+              value: "1"
+          ports:
+            - name: acme
+              containerPort: 14000
+            - name: management
+              containerPort: 15000
+          readinessProbe:
+            tcpSocket:
+              port: acme
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+            - name: tls
+              mountPath: /tls
+      volumes:
+        - name: config
+          configMap:
+            name: pebble
+        - name: tls
+          secret:
+            secretName: pebble-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pebble
+  namespace: pebble
+spec:
+  selector:
+    app: pebble
+  ports:
+    - name: acme
+      port: 14000
+      targetPort: acme
+    - name: management
+      port: 15000
+      targetPort: management
