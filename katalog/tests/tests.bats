@@ -56,6 +56,95 @@ check_http_and_content() {
   return 0
 }
 
+# Creates a Pebble ClusterIssuer and an Ingress with a TLS section for one ingress class.
+# Usage: acme_create <ingress class> <backend service>
+# Sets the globals name and host. Each call uses a new issuer (a new Pebble account), so a
+# Pebble restart does not break the tests that come after it.
+# Each call also uses a new host name, so each order runs a new HTTP-01 challenge.
+# cert-manager (for its self-check) and Pebble (for the validation) resolve the host with the
+# cluster DNS. An ExternalName Service makes the host a CNAME to the Service of the controller.
+# The solver uses ingressClassName: HAProxy ignores the class field, see sighupio/distribution#652.
+acme_create() {
+  local class=$1 backend=$2 ca controller
+  case "${class}" in
+    external | internal) controller="ingress-nginx-${class}.ingress-nginx" ;;
+    haproxy-*) controller="haproxy-ingress-${class#haproxy-}.ingress-haproxy" ;;
+  esac
+  name="acme-${class}-$(date +%s)"
+  host="${name}.default.svc.cluster.local"
+  ca=$(kubectl -n pebble get secret pebble-tls -o jsonpath='{.data.ca\.crt}')
+  kubectl apply -f - <<EOF
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${name}
+  namespace: default
+spec:
+  type: ExternalName
+  externalName: ${controller}.svc.cluster.local
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: ${name}
+spec:
+  acme:
+    server: https://pebble.pebble.svc:14000/dir
+    caBundle: ${ca}
+    privateKeySecretRef:
+      name: ${name}
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: ${class}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${name}
+  namespace: default
+  annotations:
+    cert-manager.io/cluster-issuer: ${name}
+spec:
+  ingressClassName: ${class}
+  tls:
+    - hosts:
+        - ${host}
+      secretName: ${name}-tls
+  rules:
+    - host: ${host}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ${backend}
+                port:
+                  number: 80
+EOF
+}
+
+# Asserts that the certificate of acme_create is Ready in 2 minutes, and that the controller
+# serves it over HTTPS with a chain to the Pebble root.
+# Usage: acme_assert_issued <host port of the controller HTTPS> <expected content>
+acme_assert_issued() {
+  local port=$1 content=$2 root="${BATS_TEST_TMPDIR}/pebble-root.pem"
+  certificate_ready() {
+    [ "$(kubectl get certificate -n default "${name}-tls" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]
+  }
+  loop_it certificate_ready 60 2 || true
+  [ "${loop_it_result}" -eq 0 ] || { kubectl get challenge -n default -o wide >&2; return 1; }
+
+  # Pebble makes a new root at each start.
+  kubectl get --raw /api/v1/namespaces/pebble/services/https:pebble:management/proxy/roots/0 > "${root}"
+  https_ok() {
+    curl -sSf --cacert "${root}" --resolve "${host}:${port}:127.0.0.1" "https://${host}:${port}/" | grep -q "${content}"
+  }
+  loop_it https_ok 15 2 || true
+  [ "${loop_it_result}" -eq 0 ]
+}
+
 # ========================================
 # Installation Phase - All components
 # ========================================
@@ -521,4 +610,43 @@ EOF
     assert_success
     assert_output --partial "yes"
   fi
+}
+
+# ========================================
+# ACME HTTP-01 Tests - Pebble, the Let's Encrypt test ACME server
+# ========================================
+
+@test "ACME: deploy Pebble" {
+  info
+  install() {
+    kubectl apply -f katalog/tests/pebble.yaml
+  }
+  loop_it install 30 5
+  [ "${loop_it_result}" -eq 0 ]
+  kubectl -n pebble wait --for=condition=Ready certificate/pebble-tls --timeout=120s
+  kubectl -n pebble rollout status deployment/pebble --timeout=120s
+}
+
+@test "ACME: nginx-external issues a certificate" {
+  info
+  acme_create external test-nginx-external
+  acme_assert_issued "${EXTERNAL_TLS_PORT}" "NGINX-EXTERNAL"
+}
+
+@test "ACME: nginx-internal issues a certificate" {
+  info
+  acme_create internal test-nginx-internal
+  acme_assert_issued "${INTERNAL_TLS_PORT}" "NGINX-INTERNAL"
+}
+
+@test "ACME: haproxy-external issues a certificate" {
+  info
+  acme_create haproxy-external test-haproxy-external
+  acme_assert_issued "${HAPROXY_EXTERNAL_TLS_PORT}" "HAPROXY-EXTERNAL"
+}
+
+@test "ACME: haproxy-internal issues a certificate" {
+  info
+  acme_create haproxy-internal test-haproxy-internal
+  acme_assert_issued "${HAPROXY_INTERNAL_TLS_PORT}" "HAPROXY-INTERNAL"
 }
