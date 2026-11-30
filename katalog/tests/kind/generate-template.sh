@@ -56,6 +56,11 @@ UNIQUE_PORT1=$((MAJOR_VERSION + DRONE_BUILD_NUMBER + DEFAULT_PORT1))
 UNIQUE_PORT2=$((MAJOR_VERSION + DRONE_BUILD_NUMBER + DEFAULT_PORT2))
 UNIQUE_PORT3=$((MAJOR_VERSION + DRONE_BUILD_NUMBER + DEFAULT_PORT3))
 UNIQUE_PORT4=$((MAJOR_VERSION + DRONE_BUILD_NUMBER + DEFAULT_PORT4))
+# The HTTPS ports are the HTTP ports + 363 (for example 1080 -> 1443).
+UNIQUE_PORT1_TLS=$((UNIQUE_PORT1 + 363))
+UNIQUE_PORT2_TLS=$((UNIQUE_PORT2 + 363))
+UNIQUE_PORT3_TLS=$((UNIQUE_PORT3 + 363))
+UNIQUE_PORT4_TLS=$((UNIQUE_PORT4 + 363))
 
 # Ensure unique ports are greater than 1024 and less than 30000
 if [ "$UNIQUE_PORT1" -le 1024 ] || [ "$UNIQUE_PORT1" -ge 30000 ] || \
@@ -104,6 +109,18 @@ nodes:
         hostPort: ${UNIQUE_PORT4}
         listenAddress: 127.0.0.1
         # This is the haproxy internal port
+      - containerPort: 31443 # nginx ingress controller external https
+        hostPort: ${UNIQUE_PORT1_TLS}
+        listenAddress: 127.0.0.1
+      - containerPort: 32443 # nginx ingress controller internal https
+        hostPort: ${UNIQUE_PORT2_TLS}
+        listenAddress: 127.0.0.1
+      - containerPort: 30443 # haproxy ingress controller external https
+        hostPort: ${UNIQUE_PORT3_TLS}
+        listenAddress: 127.0.0.1
+      - containerPort: 32643 # haproxy ingress controller internal https
+        hostPort: ${UNIQUE_PORT4_TLS}
+        listenAddress: 127.0.0.1
 EOF
 
 # Save details for Drone CI
@@ -114,6 +131,10 @@ export INTERNAL_PORT=$UNIQUE_PORT2
 export EXTERNAL_PORT=$UNIQUE_PORT1
 export HAPROXY_EXTERNAL_PORT=$UNIQUE_PORT3
 export HAPROXY_INTERNAL_PORT=$UNIQUE_PORT4
+export EXTERNAL_TLS_PORT=$UNIQUE_PORT1_TLS
+export INTERNAL_TLS_PORT=$UNIQUE_PORT2_TLS
+export HAPROXY_EXTERNAL_TLS_PORT=$UNIQUE_PORT3_TLS
+export HAPROXY_INTERNAL_TLS_PORT=$UNIQUE_PORT4_TLS
 export KIND_CONFIG=$CONFIG_FILE
 export KUBE_VERSION=$KUBE_VERSION
 EOF
