@@ -25,8 +25,8 @@ spec:
       rules:
         - alert: NginxIngressDown
           annotations:
-            description: NGINX Ingress Controller has disapperead from Prometheus target discovery.
-            doc: This alert fires if Promethes target discovery was not able to reach ingress-nginx-controller-metrics in the last 15 minutes.
+            description: NGINX Ingress Controller has disappeared from Prometheus target discovery.
+            doc: This alert fires if Prometheus target discovery was not able to reach ingress-nginx-controller-metrics in the last 15 minutes.
           expr: |
             absent(up{job="ingress-nginx-controller-metrics"} == 1)
           for: 15m
@@ -80,8 +80,8 @@ spec:
             severity: warning
         - alert: NginxIngressCertificateExpiration
           annotations:
-            description: NGINX Ingress certificate for host {{ $labels.host }} is expiring in less than 1 days.
-            doc: This alert fires if the certificate for a given host is expiring in less than 1 days.
+            description: NGINX Ingress certificate for host {{ $labels.host }} is expiring in less than 1 day.
+            doc: This alert fires if the certificate for a given host is expiring in less than 1 day.
           expr: |
             (avg(nginx_ingress_controller_ssl_expire_time_seconds{job="ingress-nginx-controller-metrics"}) by (host) - time()) < 86400
           labels:
