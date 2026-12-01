@@ -12,7 +12,7 @@ go = "1.23"
 bats = "1.11.0"
 dyff = "1.12.0"
 drone = "1.9.0"
-"ubi:google/addlicense" = "v1.1.1"
+"github:google/addlicense" = "v1.1.1"
 gh = "2.86.0"
 
 # Development task definitions
